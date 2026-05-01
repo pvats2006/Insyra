@@ -131,49 +131,29 @@ def _run_analysis(job_id: str, file_path: str, target_column: str, force_full: b
         from agents.visualizer_agent import VisualizerAgent
         agent = DataAnalysisAgent(verbose=False)
 
-        # Progress updates BEFORE calling analyze()
-        # so WebSocket polling sends them in real time
-        _update_job(job_id, {
-            "progress": 10, "stage": "loading",
-            "message": "Loading and scaling data..."
-        })
+        # Progress callback updates the shared jobs dict
+        # WebSocket polls this dict every 0.5s
+        def on_progress(update: dict):
+            _update_job(job_id, {
+                "stage":    update["stage"],
+                "progress": update["progress"],
+                "message":  update["message"],
+                "status":   "running",
+            })
+            import time
+            time.sleep(0.5)
 
-        # Start analysis
-        _update_job(job_id, {
-            "progress": 20, "stage": "profiling",
-            "message": "Profiling data quality..."
-        })
-
-        # Run the full pipeline
         results = agent.analyze(
             file_path=file_path,
             target_column=target_column if target_column else None,
             force_full_load=force_full,
             cleaning_options=cleaning_options,
-            job_id=job_id
+            job_id=job_id,
+            progress_callback=on_progress,
         )
 
         visualizer = VisualizerAgent()
         visual_artifacts = visualizer.save_figures(results.get("figures", {}), job_id)
-
-        # Update progress after each phase completes
-        # (post-analyze updates confirm completion to WebSocket)
-        _update_job(job_id, {
-            "progress": 50, "stage": "eda",
-            "message": "EDA and anomaly detection complete"
-        })
-        _update_job(job_id, {
-            "progress": 70, "stage": "visualizer",
-            "message": "Visualizations generated"
-        })
-        _update_job(job_id, {
-            "progress": 85, "stage": "automl",
-            "message": "ML models recommended"
-        })
-        _update_job(job_id, {
-            "progress": 95, "stage": "insights",
-            "message": "Insights generated"
-        })
 
         # Final completion
         serialized = serialize_results(results)
@@ -181,7 +161,7 @@ def _run_analysis(job_id: str, file_path: str, target_column: str, force_full: b
             "status":   "completed",
             "progress": 100,
             "stage":    "complete",
-            "message":  "Analysis complete",
+            "message":  "Analysis complete!",
             "results":  serialized,
             "cleaned_dataset_path": results.get("cleaned_dataset_path"),
             "visual_artifacts": visual_artifacts,
@@ -264,27 +244,29 @@ async def upload_file(file: UploadFile = File(...)):
     }
 
 @app.post("/api/analyze")
-async def analyze(body: AnalyzeRequest):
+async def start_analysis(body: AnalyzeRequest):
     job_id = body.job_id
-    if not _job_exists(job_id):
-        raise HTTPException(status_code=404, detail="Job not found")
 
-    # Initialize job state before starting thread
-    _update_job(job_id, {
+    # Initialize job FIRST before starting thread
+    # so WebSocket can find it immediately on connect
+    jobs[job_id] = {
         "status":   "running",
         "progress": 0,
         "stage":    "starting",
-        "message":  "Starting analysis pipeline...",
+        "message":  "Initialising analysis pipeline...",
         "results":  None,
-        "cleaned_dataset_path": None,
-        "visual_artifacts": None,
-        "error":    None
-    })
+        "error":    None,
+    }
 
     thread = threading.Thread(
         target=_run_analysis,
-        args=(job_id, body.file_path, body.target_column, body.force_full, body.cleaning_options),
-        daemon=True
+        args=(
+            job_id,
+            body.file_path,
+            body.target_column,
+            body.force_full,
+        ),
+        daemon=True,
     )
     thread.start()
 
@@ -315,45 +297,79 @@ async def get_job(job_id: str):
     return response
 
 @app.websocket("/ws/{job_id}")
-async def websocket_endpoint(websocket: WebSocket, job_id: str):
+async def websocket_endpoint(
+    websocket: WebSocket, job_id: str
+):
     await websocket.accept()
+    last_sent_progress = -1
+
     try:
-        while True:
-            if not _job_exists(job_id):
-                await websocket.send_json({
-                    "stage": "error",
-                    "progress": 0,
-                    "message": f"Job {job_id} not found"
-                })
-                break
-
-            job = _get_job_snapshot(job_id)
-            if job is None:
-                await websocket.send_json({
-                    "stage": "error",
-                    "progress": 0,
-                    "message": f"Job {job_id} not found"
-                })
-                break
-            await websocket.send_json({
-                "stage":    job.get("stage", ""),
-                "progress": job.get("progress", 0),
-                "message":  job.get("message", ""),
-                "status":   job.get("status", "running"),
-                "error":    job.get("error"),
-                "timestamp": datetime.now().isoformat()
-            })
-
-            if job.get("status") in ("completed", "failed"):
-                break
-
+        # WAIT up to 10 seconds for job to appear
+        # This fixes the race condition where frontend
+        # connects before POST /api/analyze initializes
+        # the job in the jobs dict
+        wait_count = 0
+        while job_id not in jobs and wait_count < 20:
             await asyncio.sleep(0.5)
+            wait_count += 1
+
+        if job_id not in jobs:
+            await websocket.send_json({
+                "stage":    "error",
+                "progress": 0,
+                "message":  f"Job {job_id} not found after waiting",
+                "status":   "failed",
+                "timestamp": datetime.now().isoformat(),
+            })
+            return
+
+        # MAIN POLLING LOOP
+        # Keep alive until job is done or client disconnects
+        while True:
+            job = jobs.get(job_id, {})
+            current_progress = job.get("progress", 0)
+            current_status = job.get("status", "running")
+
+            # Send update only when progress changes
+            # This prevents flooding with duplicate messages
+            if current_progress != last_sent_progress:
+                try:
+                    await websocket.send_json({
+                        "stage":    job.get("stage",   ""),
+                        "progress": current_progress,
+                        "message":  job.get("message", ""),
+                        "status":   current_status,
+                        "timestamp": datetime.now().isoformat(),
+                    })
+                    last_sent_progress = current_progress
+                except Exception:
+                    # Client disconnected while sending
+                    break
+
+            # Exit loop when job is terminal
+            if current_status in ("completed", "failed"):
+                # Send one guaranteed final message
+                try:
+                    await websocket.send_json({
+                        "stage":    job.get("stage",   "complete"),
+                        "progress": current_progress,
+                        "message":  job.get("message", "Done"),
+                        "status":   current_status,
+                        "timestamp": datetime.now().isoformat(),
+                    })
+                except Exception:
+                    pass
+                break
+
+            # Poll every 300ms
+            await asyncio.sleep(0.3)
 
     except WebSocketDisconnect:
+        # Normal — client navigated away or closed browser
         pass
     except Exception as e:
         logging.getLogger(__name__).error(
-            f"WebSocket error for job {job_id}: {e}"
+            f"WebSocket error job {job_id}: {e}"
         )
     finally:
         try:

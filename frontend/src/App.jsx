@@ -14,6 +14,7 @@ const Visuals = lazy(() => import('./pages/Visuals'));
 const Profiler = lazy(() => import('./pages/Profiler'));
 const AutoML = lazy(() => import('./pages/AutoML'));
 const Reports = lazy(() => import('./pages/Reports'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 const LoadingSpinner = () => (
   <div className="flex items-center justify-center w-full h-[60vh]">
@@ -29,34 +30,39 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="app-layout flex h-screen overflow-hidden bg-[var(--bg-primary)]">
-        <Sidebar
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-        />
-        
-        <div className="main-content flex-1 flex flex-col min-w-0 overflow-hidden">
-          <Navbar onOpenSidebar={() => setMobileSidebarOpen(true)} />
-          <JourneySteps />
-
-          <main className="flex-1 overflow-y-auto relative custom-scrollbar">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,107,61,0.03),transparent_40%)] pointer-events-none"></div>
+      <Toast />
+      <Routes>
+        <Route path="/*" element={
+          <div className="app-layout flex h-screen overflow-hidden bg-[var(--bg-primary)]">
+            <Sidebar
+              mobileOpen={mobileSidebarOpen}
+              onCloseMobile={() => setMobileSidebarOpen(false)}
+            />
             
-            <Suspense fallback={<LoadingSpinner />}>
-              <div className="max-w-7xl mx-auto px-6 py-6">
-                <Routes>
-                  <Route path="/" element={<Overview />} />
-                  <Route path="/visuals" element={<Visuals />} />
-                  <Route path="/profiler" element={<Profiler />} />
-                  <Route path="/automl" element={<AutoML />} />
-                  <Route path="/reports" element={<Reports />} />
-                </Routes>
-              </div>
-            </Suspense>
-          </main>
-        </div>
-        <Toast />
-      </div>
+            <div className="main-content flex-1 flex flex-col min-w-0 overflow-hidden">
+              <Navbar onOpenSidebar={() => setMobileSidebarOpen(true)} />
+              <JourneySteps />
+
+              <main className="flex-1 overflow-y-auto relative custom-scrollbar">
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,107,61,0.03),transparent_40%)] pointer-events-none"></div>
+                
+                <Suspense fallback={<LoadingSpinner />}>
+                  <div className="max-w-7xl mx-auto px-6 py-6">
+                    <Routes>
+                      <Route path="/" element={<Overview />} />
+                      <Route path="/visuals" element={<Visuals />} />
+                      <Route path="/profiler" element={<Profiler />} />
+                      <Route path="/automl" element={<AutoML />} />
+                      <Route path="/reports" element={<Reports />} />
+                      <Route path="/settings" element={<Settings />} />
+                    </Routes>
+                  </div>
+                </Suspense>
+              </main>
+            </div>
+          </div>
+        } />
+      </Routes>
     </ErrorBoundary>
   );
 }

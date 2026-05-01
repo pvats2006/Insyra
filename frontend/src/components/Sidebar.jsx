@@ -10,9 +10,11 @@ import {
   ChevronRight, 
   ChevronLeft,
   RotateCcw,
-  Bot
+  Bot,
+  Settings
 } from 'lucide-react';
 import { useAnalysisStore } from '../store/analysisStore';
+import { useAuthStore } from '../store/authStore';
 
 const navItems = [
   { path: '/', name: 'Overview', icon: LayoutDashboard },
@@ -24,7 +26,13 @@ const navItems = [
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile = () => {} }) {
   const { fileInfo, analysisStatus, actions } = useAnalysisStore();
+  const { profile } = useAuthStore();
   const [isExpanded, setIsExpanded] = useState(true);
+
+  const getInitials = (name) => {
+    if (!name) return 'U';
+    return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+  };
 
   const getStatusColor = () => {
     switch (analysisStatus) {
@@ -199,6 +207,27 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile = () => {} }
         {/* Bottom Section */}
         {isExpanded && (
           <div className="p-4 mt-auto border-t border-[var(--border)] bg-black/10">
+            {profile && (
+              <div className="flex items-center gap-3 mb-4 p-2 rounded-xl bg-white/5 border border-white/10">
+                 <div className="w-8 h-8 rounded-full bg-[var(--accent-gradient)] flex items-center justify-center text-xs font-bold text-white shrink-0 overflow-hidden">
+                   {profile.avatar_url ? (
+                     <img src={profile.avatar_url} className="w-full h-full object-cover" alt="avatar" />
+                   ) : (
+                     getInitials(profile.full_name)
+                   )}
+                 </div>
+                 <div className="overflow-hidden">
+                   <p className="text-sm font-medium text-white truncate">{profile.full_name || 'User'}</p>
+                   <p className="text-[10px] text-[var(--text-muted)] truncate">{profile.email}</p>
+                 </div>
+              </div>
+            )}
+            
+            <NavLink to="/settings" className="w-full btn btn-secondary py-2 text-xs flex items-center justify-center gap-2 mb-2 bg-white/5 hover:bg-white/10">
+              <Settings size={14} />
+              Settings
+            </NavLink>
+
             {fileInfo && (
               <div className="mb-4 space-y-2">
                 <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -255,6 +284,27 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile = () => {} }
           </nav>
 
           <div className="p-4 mt-auto border-t border-[var(--border)]">
+            {profile && (
+              <div className="flex items-center gap-3 mb-4 p-2 rounded-xl bg-white/5 border border-white/10">
+                 <div className="w-8 h-8 rounded-full bg-[var(--accent-gradient)] flex items-center justify-center text-xs font-bold text-white shrink-0 overflow-hidden">
+                   {profile.avatar_url ? (
+                     <img src={profile.avatar_url} className="w-full h-full object-cover" alt="avatar" />
+                   ) : (
+                     getInitials(profile.full_name)
+                   )}
+                 </div>
+                 <div className="overflow-hidden">
+                   <p className="text-sm font-medium text-white truncate">{profile.full_name || 'User'}</p>
+                   <p className="text-[10px] text-[var(--text-muted)] truncate">{profile.email}</p>
+                 </div>
+              </div>
+            )}
+
+            <NavLink to="/settings" onClick={onCloseMobile} className="w-full btn btn-secondary py-2 text-xs flex items-center justify-center gap-2 mb-2 bg-white/5 hover:bg-white/10">
+              <Settings size={14} />
+              Settings
+            </NavLink>
+
             <button
               onClick={() => {
                 actions.resetAll();

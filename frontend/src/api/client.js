@@ -172,20 +172,53 @@ export const deleteJob = async (jobId) => {
   }
 };
 
-export const connectWebSocket = (jobId, onMessage, onError, onClose) => {
-  const ws = new WebSocket(`${activeWsUrl}/ws/${jobId}`);
-  
-  ws.onmessage = (event) => {
-    try {
-      const parsed = JSON.parse(event.data);
-      onMessage(parsed);
-    } catch (e) {
-      console.error("Failed to parse websocket message", e);
-    }
-  };
-  
-  if (onError) ws.onerror = onError;
-  if (onClose) ws.onclose = onClose;
-  
-  return ws;
-};
+  export const connectWebSocket = (
+      jobId,
+      onMessage,
+      onError,
+      onClose
+  ) => {
+      const WS_URL = import.meta.env.VITE_WS_URL
+                     || 'ws://localhost:8000'
+      const url = `${WS_URL}/ws/${jobId}`
+
+      let ws = null
+      let isClosed = false
+
+      ws = new WebSocket(url)
+
+      ws.onopen = () => {
+          console.log(`[WS] Connected: ${url}`)
+      }
+
+      ws.onmessage = (event) => {
+          try {
+              const data = JSON.parse(event.data)
+              onMessage(data)
+          } catch (e) {
+              console.error('[WS] Parse error:', e)
+          }
+      }
+
+      ws.onerror = (error) => {
+          console.error('[WS] Error:', error)
+          if (onError) onError(error)
+      }
+
+      ws.onclose = (event) => {
+          if (!isClosed) {
+              console.log(`[WS] Closed code=${event.code}`)
+              if (onClose) onClose(event)
+          }
+      }
+
+      return {
+          close: () => {
+              isClosed = true
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                  ws.close(1000, 'Client closed')
+              }
+          },
+          getState: () => ws?.readyState,
+      }
+  }

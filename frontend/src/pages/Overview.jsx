@@ -1,11 +1,11 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Database, 
-  AlertTriangle, 
-  Brain, 
-  Lightbulb, 
-  Target, 
+import {
+  Database,
+  AlertTriangle,
+  Brain,
+  Lightbulb,
+  Target,
   ArrowRight,
   Info,
   GitMerge,
@@ -28,112 +28,120 @@ import RecommendationCard from '../components/RecommendationCard';
 
 export default function Overview() {
   const navigate = useNavigate();
-  const { 
-    jobId, 
-    analysisStatus, 
-    results, 
+  const {
+    jobId,
+    analysisStatus,
+    results,
     fileInfo,
     targetColumn,
     cleaningOptions,
-    actions 
+    actions
   } = useAnalysisStore();
-  
+
   const [showAllInsights, setShowAllInsights] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const fileInputRef = useRef(null);
 
   // WebSocket Handler
+  const wsRef = useRef(null)
+
   useEffect(() => {
-    let ws = null;
-    let pollTimer = null;
+    if (analysisStatus !== 'analyzing' || !jobId) return
 
-    const syncFromJobStatus = (data, opts = { notifyOnComplete: false }) => {
-      actions.setProgress(data.progress ?? 0, data.stage ?? '', data.message ?? '');
-      if (data.status === 'failed') {
-        const failureMessage = data.error || data.message || 'Analysis failed. Please retry with a smaller or cleaner dataset.';
-        actions.setStatus('error');
-        actions.setError(failureMessage);
-        actions.addToast({
-          type: 'error',
-          title: 'Analysis Failed',
-          message: failureMessage
-        });
-        return true;
-      }
-      if (data.status === 'completed' || data.progress === 100) {
-        actions.setResults(data.results);
-        actions.setFigures(data.results?.figures || {});
-        actions.setCleaningSummary(data.results?.cleaning_summary || null);
-        actions.setCleanedPreview(data.results?.cleaned_preview || null);
-        actions.setCleanedArtifacts(data.visual_artifacts || null);
-        actions.setStatus('complete');
-        if (opts.notifyOnComplete) {
-          actions.addToast({
-            type: 'success',
-            title: 'Analysis Complete!',
-            message: 'Your dataset has been fully analysed.'
-          });
-        }
-        return true;
-      }
-      return false;
-    };
-    
-    if (analysisStatus === 'analyzing' && jobId) {
-      const onMessage = (msg) => {
-        actions.setProgress(msg.progress, msg.stage, msg.message);
-        if (msg.status === 'failed') {
-          const failureMessage = msg.error || msg.message || 'Analysis failed. Please retry with a smaller or cleaner dataset.';
-          actions.setStatus('error');
-          actions.setError(failureMessage);
-          actions.addToast({
-            type: 'error',
-            title: 'Analysis Failed',
-            message: failureMessage
-          });
-          return;
-        }
-        
-        if (msg.progress === 100 || msg.status === 'completed') {
-          getJobStatus(jobId).then(data => {
-            syncFromJobStatus(data, { notifyOnComplete: true });
-          }).catch(err => {
-            console.error("Failed to fetch job results", err);
-            actions.addToast({ type: 'error', title: 'Error', message: 'Failed to retrieve analysis results.' });
-          });
-        }
-      };
-
-      const onError = () => {
-        actions.addToast({
-          type: 'warning',
-          title: 'Live Updates Reconnecting',
-          message: 'WebSocket disconnected. Falling back to status polling.'
-        });
-
-        if (!pollTimer) {
-          pollTimer = setInterval(async () => {
-            try {
-              const data = await getJobStatus(jobId);
-              const done = syncFromJobStatus(data, { notifyOnComplete: true });
-              if (done && pollTimer) {
-                clearInterval(pollTimer);
-                pollTimer = null;
-              }
-            } catch (err) {
-              console.error("Polling fallback failed", err);
-            }
-          }, 2000);
-        }
-      };
-
-      ws = connectWebSocket(jobId, onMessage, onError, () => {});
+    // Close any stale connection
+    if (wsRef.current) {
+      wsRef.current.close()
+      wsRef.current = null
     }
 
+    const { setProgress, setResults, setFigures, setStatus, setError, addToast } = actions;
+
+    const onMessage = async (msg) => {
+      // Update progress bar and stage label
+      setProgress(msg.progress, msg.stage, msg.message)
+
+      // Detect completion
+      const isDone = (
+        msg.status === 'completed' ||
+        msg.progress >= 100
+      )
+
+      if (isDone) {
+        // Close WebSocket first
+        if (wsRef.current) {
+          wsRef.current.close()
+          wsRef.current = null
+        }
+
+        try {
+          // Fetch full serialized results via REST
+          const response = await getJobStatus(jobId)
+          // Ensure we are getting the data part of the axios response if response itself is not the data
+          const data = response.data || response;
+
+          if (data.status === 'completed' && data.results) {
+            setResults(data.results)
+            setFigures(data.results.figures || {})
+            setStatus('complete')
+            addToast({
+              type: 'success',
+              title: 'Analysis Complete!',
+              message: 'Your dataset has been fully analysed.',
+            })
+          } else if (data.status === 'failed') {
+            setStatus('error')
+            setError(data.error || 'Analysis failed')
+            addToast({
+              type: 'error',
+              title: 'Analysis Failed',
+              message: data.error || 'An unexpected error occurred.',
+            })
+          }
+        } catch (err) {
+          console.error('[WS] Result fetch failed:', err)
+          setStatus('error')
+          setError('Failed to retrieve results.')
+          addToast({
+            type: 'error',
+            title: 'Fetch Error',
+            message: 'Could not retrieve analysis results.',
+          })
+        }
+      }
+    }
+
+    const onError = () => {
+      setStatus('error')
+      setError('WebSocket connection failed. Please retry.')
+      addToast({
+        type: 'error',
+        title: 'Connection Error',
+        message: 'Lost connection to the analysis server.',
+      })
+    }
+
+    const onClose = (event) => {
+      // code 1000 = normal close (backend finished)
+      // code 1006 = abnormal close (network issue)
+      if (event.code === 1006 && analysisStatus === 'analyzing') {
+        console.warn('[WS] Connection lost during analysis')
+        setError('Connection lost. Please check your network and retry.')
+        setStatus('error')
+      }
+      // code 1000 is normal — backend closed after completion
+      // do nothing for 1000, results already handled in onMessage
+    }
+
+    wsRef.current = connectWebSocket(
+      jobId, onMessage, onError, onClose
+    )
+
     return () => {
-      if (ws) ws.close();
-      if (pollTimer) clearInterval(pollTimer);
-    };
+      if (wsRef.current) {
+        wsRef.current.close()
+        wsRef.current = null
+      }
+    }
   }, [analysisStatus, jobId, actions]);
 
   // Derived Insights Calculations
@@ -143,12 +151,12 @@ export default function Overview() {
     const totalCells = (results.profile?.shape?.rows || 0) * (results.profile?.shape?.columns || 0);
     const totalMissing = Object.values(results.profile?.missing_values || {}).reduce((a, b) => a + b, 0);
     const qualityScore = totalCells > 0 ? (100 - (totalMissing / totalCells * 100)).toFixed(1) : 0;
-    
+
     const anomalyPercent = results.anomalies?.anomaly_percentage || 0;
     const anomalyColor = anomalyPercent > 5 ? 'var(--error)' : anomalyPercent > 1 ? 'var(--warning)' : 'var(--success)';
-    
+
     const topModel = results.recommendations?.[0] || 'No model found';
-    
+
     return { qualityScore, anomalyPercent, anomalyColor, topModel };
   }, [results]);
 
@@ -282,23 +290,37 @@ export default function Overview() {
         {/* Decorative Background Elements */}
         <div className="absolute top-0 right-0 w-1/2 h-full bg-[radial-gradient(circle_at_70%_30%,rgba(255,107,61,0.08),transparent_50%)] pointer-events-none"></div>
         <div className="absolute -bottom-24 -left-24 w-64 h-64 bg-[var(--accent)]/5 blur-[100px] rounded-full pointer-events-none"></div>
-        
+
         <div className="relative flex flex-col gap-10">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
             <div className="space-y-4 max-w-2xl">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10">
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse"></div>
-                <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-[0.2em]">Analysis Control Panel</span>
+                <div className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></div>
+                <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-[0.2em]">AI-POWERED DATA ANALYSIS</span>
               </div>
-              
-              <h1 className="text-4xl md:text-5xl lg:text-6xl font-black text-white tracking-tight leading-[1.1]">
-                Master Your <span className="text-transparent bg-clip-text bg-[var(--accent-gradient)]">Data Pipeline</span>
+
+              <h1
+                className="font-black tracking-tight leading-[1.1] flex flex-col gap-1"
+                style={{ fontSize: 'clamp(2.5rem, 5vw, 4rem)' }}
+              >
+                <span className="text-white">Insyra</span>
+                <span
+                  className="text-transparent bg-clip-text"
+                  style={{ backgroundImage: 'linear-gradient(to right, #667eea, #764ba2)' }}
+                >
+                  Intelligent System for Rapid Analysis
+                </span>
               </h1>
-              
-              <p className="text-base md:text-lg text-[var(--text-secondary)] leading-relaxed">
-                Upload, analyze, and explore your dataset insights with Insyra's autonomous intelligence engine.
+
+              <p
+                className="text-[var(--text-secondary)]"
+                style={{ maxWidth: '520px', lineHeight: '1.7' }}
+              >
+                Upload any dataset up to 200MB. Insyra autonomously profiles,
+                cleans, analyses, and visualizes your data — delivering
+                actionable insights in seconds.
               </p>
-              
+
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-sm text-[var(--text-secondary)]">
                 <div className="flex items-center gap-2">
                   <span className="text-[var(--text-muted)] font-medium">Dataset:</span>
@@ -314,7 +336,7 @@ export default function Overview() {
             </div>
 
             <div className="flex flex-col sm:flex-row gap-4 shrink-0">
-              <button 
+              <button
                 onClick={handleUploadFromPanel}
                 className="btn btn-primary px-10 py-4 rounded-2xl text-base font-bold shadow-accent/20 flex items-center justify-center gap-3"
               >
@@ -477,7 +499,7 @@ export default function Overview() {
               </div>
               <h3 className="text-xl font-bold text-white">Key Findings</h3>
             </div>
-            
+
             <div className="space-y-4">
               {(showAllInsights ? results.insights : results.insights?.slice(0, 5))?.map((insight, idx) => {
                 const InsightIcon = getInsightIcon(insight);
@@ -486,9 +508,9 @@ export default function Overview() {
                 );
               })}
             </div>
-            
+
             {results.insights?.length > 5 && (
-              <button 
+              <button
                 onClick={() => setShowAllInsights(!showAllInsights)}
                 className="mt-6 flex items-center gap-2 text-xs font-bold text-[var(--accent)] uppercase tracking-widest hover:underline"
               >

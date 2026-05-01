@@ -30,22 +30,43 @@ class DataAnalysisAgent:
         self.report_generator = ReportGenerator()
         logger.info("DataAnalysisAgent initialized [OK]")
 
-    def analyze(self, file_path, target_column=None, force_full_load=False, cleaning_options=None, job_id=None) -> dict:
+    def analyze(self, file_path, target_column=None, force_full_load=False, cleaning_options=None, job_id=None, progress_callback=None) -> dict:
         logger.info(f"Starting analysis for file: {file_path}")
+        
+        def _report(stage: str, progress: int, message: str):
+            if progress_callback:
+                progress_callback({
+                    "stage":    stage,
+                    "progress": progress,
+                    "message":  message,
+                    "status":   "running"
+                })
+
         try:
+            _report("loading", 10, "Loading and scaling dataset...")
             # Phase 1 (sequential)
             passport, metadata, statistics, profile_results, cleaning_summary, cleaned_dataset_path, cleaned_preview = self._phase1_load_and_profile(
                 file_path, force_full_load, cleaning_options=cleaning_options, job_id=job_id
             )
             
+            _report("profiling", 25, "Profiling data quality and structure...")
+            _report("eda", 40, "Running exploratory data analysis...")
             # Phase 2 (parallel, 4 workers)
             eda_results, anomaly_results, visualizations, feature_suggestions = self._phase2_parallel(passport, profile_results, target_column)
             
+            _report("anomaly", 55, "Detecting anomalies and outliers...")
+            _report("visualizer", 65, "Generating interactive visualizations...")
+            _report("features", 75, "Engineering feature suggestions...")
+            _report("automl", 85, "Recommending ML models...")
+
             # Phase 3 (sequential)
             df = passport.df if hasattr(passport, 'df') else passport
             model_recommendations, insights, recommendations, executive_summary, report_paths = self._phase3_finalize(
                 df, profile_results, eda_results, anomaly_results, visualizations, feature_suggestions, target_column, cleaned_dataset_path
             )
+            
+            _report("insights", 95, "Generating insights and reports...")
+            _report("complete", 100, "Analysis complete!")
             
             logger.info("Analysis pipeline completed [OK]")
             

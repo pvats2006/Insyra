@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Menu,
   CheckCircle2, 
@@ -8,9 +8,11 @@ import {
   X, 
   Play, 
   AlertCircle,
-  FileText
+  FileText,
+  LogOut
 } from 'lucide-react';
 import { useAnalysisStore } from '../store/analysisStore';
+import { useAuthStore } from '../store/authStore';
 import { startAnalysis } from '../api/client';
 
 /**
@@ -128,9 +130,14 @@ const SettingsModal = ({ isOpen, onClose, settings = {}, actions = {} }) => {
 
 export default function Navbar({ onOpenSidebar }) {
   const location = useLocation();
+  const navigate = useNavigate();
   
   // Logical UI State Grouping
   const [activeOverlay, setActiveOverlay] = useState(null); // Pattern for scalable UI (modals, dropdowns)
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
+
+  const { profile, signOut } = useAuthStore();
   
   // Store integration with defensive destructuring
   const { 
@@ -147,6 +154,22 @@ export default function Navbar({ onOpenSidebar }) {
   } = useAnalysisStore();
   
   const timerRef = useRef(null);
+
+  // Close dropdown on click outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const getInitials = (name) => {
+    if (!name) return 'U';
+    return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+  };
 
   // Memoized page title for performance
   const title = useMemo(() => PAGE_TITLES[location.pathname] || 'Dashboard', [location.pathname]);
@@ -307,13 +330,51 @@ export default function Navbar({ onOpenSidebar }) {
             </button>
           )}
 
-          <button 
-            onClick={toggleSettings}
-            className={`p-2 transition-all ${activeOverlay === 'settings' ? 'text-[var(--accent)] bg-[var(--accent)]/10 rounded-lg scale-110' : 'text-[var(--text-muted)] hover:text-white hover:bg-white/5 rounded-lg'}`}
-            title="System Settings"
-          >
-            <Settings size={18} />
-          </button>
+          <div className="relative" ref={dropdownRef}>
+            <button 
+              onClick={() => setDropdownOpen(!dropdownOpen)}
+              className="w-8 h-8 rounded-full bg-[var(--accent-gradient)] flex items-center justify-center text-xs font-bold text-white shadow-sm border border-white/10 hover:border-white/30 transition-all overflow-hidden shrink-0"
+              title="Account Options"
+            >
+              {profile?.avatar_url ? (
+                <img src={profile.avatar_url} className="w-full h-full object-cover" alt="avatar" />
+              ) : (
+                getInitials(profile?.full_name)
+              )}
+            </button>
+
+            {dropdownOpen && (
+              <div className="absolute right-0 mt-2 w-56 rounded-xl bg-[var(--bg-card)] border border-[var(--border)] shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-2 z-50">
+                <div className="px-4 py-3 border-b border-[var(--border)] bg-black/10">
+                  <p className="text-sm font-bold text-white truncate">{profile?.full_name || 'User'}</p>
+                  <p className="text-[10px] text-[var(--text-muted)] truncate">{profile?.email}</p>
+                </div>
+                <div className="p-1">
+                  <button 
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      navigate('/settings');
+                    }}
+                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-[var(--text-secondary)] hover:text-white hover:bg-white/5 rounded-lg transition-colors"
+                  >
+                    <Settings size={14} />
+                    Settings
+                  </button>
+                  <button 
+                    onClick={async () => {
+                      setDropdownOpen(false);
+                      await signOut();
+                      navigate('/login');
+                    }}
+                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-red-400/80 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                  >
+                    <LogOut size={14} />
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
